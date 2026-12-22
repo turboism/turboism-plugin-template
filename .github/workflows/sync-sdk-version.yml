@@ -32,14 +32,23 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Mint GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.SDK_SYNC_APP_ID }}
+          private-key: ${{ secrets.SDK_SYNC_APP_PRIVATE_KEY }}
+
       - name: Check out template repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
 
       - name: Resolve Turboism release metadata
         id: resolve
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_CHANNEL: ${{ inputs.channel || 'stable' }}
           INPUT_TAG: ${{ inputs.tag || '' }}
         run: |
@@ -48,19 +57,22 @@ jobs:
           import json
           import os
           import re
+          import urllib.parse
           import urllib.request
 
           channel = os.environ.get("INPUT_CHANNEL", "stable") or "stable"
           explicit_tag = os.environ.get("INPUT_TAG", "").strip()
+          github_token = os.environ.get("GITHUB_TOKEN", "").strip()
 
           def fetch_json(url: str):
-              req = urllib.request.Request(
-                  url,
-                  headers={
-                      "Accept": "application/json",
-                      "User-Agent": "turboism-plugin-template-sync/2",
-                  },
-              )
+              headers = {
+                  "Accept": "application/json",
+                  "User-Agent": "turboism-plugin-template-sync/2",
+              }
+              parsed = urllib.parse.urlsplit(url)
+              if github_token and parsed.scheme == "https" and parsed.hostname == "api.github.com":
+                  headers["Authorization"] = f"Bearer {github_token}"
+              req = urllib.request.Request(url, headers=headers)
               with urllib.request.urlopen(req, timeout=30) as resp:
                   return json.loads(resp.read().decode("utf-8"))
 
@@ -135,7 +147,7 @@ jobs:
 
       - name: Update version metadata and open pull request if newer
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TARGET_TAG: ${{ steps.resolve.outputs.tag }}
           TARGET_VERSION: ${{ steps.resolve.outputs.version }}
           COMPAT_JSON: ${{ steps.resolve.outputs.compat_json }}
